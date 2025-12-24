@@ -3,3 +3,5 @@ Cargo.lock
 .env
 /assets/*
 .idea/
+
+.DS_Store

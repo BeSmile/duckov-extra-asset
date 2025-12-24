@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
-use crate::entity::{Color, LootConfig, UnityReference, Vector2};
 use anyhow::Result;
+use crate::entity::common::{Color, Vector2};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct QuestRelation {

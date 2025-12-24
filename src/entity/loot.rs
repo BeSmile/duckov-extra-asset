@@ -1,54 +1,10 @@
-use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
-use anyhow::Result;
-use std::fs;
-
-#[derive(Debug, Deserialize)]
-pub struct Tag{
-    #[serde(rename = "fileID")]
-    #[allow(dead_code)]
-    pub file_id: i32,
-    pub guid: String,
-}
-
-#[derive(Debug, Deserialize)]
-pub struct FileID {
-    pub fileID: i64,
-}
-
-#[derive(Debug, Deserialize)]
-pub struct UnityYaml {
-    #[serde(rename = "MonoBehaviour")]
-    pub mono_behaviour: MonoBehaviour,
-}
-
-#[derive(Debug, Deserialize)]
-pub struct MonoBehaviour {
-    #[serde(rename = "m_Name")]
-    pub m_name: String,
-}
-
-impl Tag{
-    pub fn into_mono_behaviour(&self, path: &PathBuf) -> Result<MonoBehaviour> {
-        let content = fs::read_to_string(path)?;
-        let behaviour: UnityYaml = serde_yaml::from_str(&content)?;
-        Ok(behaviour.mono_behaviour)
-    }
-}
+use crate::entity::common::{UnityReference, Vector2};
 
 #[derive(Debug, Deserialize)]
 pub struct LootYaml {
     #[serde(rename = "MonoBehaviour")]
     pub loog_config: LootConfig,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct UnityReference {
-    #[serde(rename = "fileID")]
-    pub file_id: i64,
-    pub guid: String,
-    #[serde(rename = "type")]
-    pub ref_type: i32,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -219,6 +175,7 @@ pub struct LootItem {
 
     #[serde(rename = "randomFromPool")]
     pub random_from_pool: i32,
+    
 
     #[serde(rename = "itemPool")]
     pub item_pool: WeightedPool<ItemPoolEntry>,
@@ -253,18 +210,4 @@ pub struct WeightedEntry<T> {
 pub struct ItemPoolEntry {
     #[serde(rename = "itemTypeID")]
     pub item_type_id: i32,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Vector2 {
-    pub x: Option<f32>,
-    pub y: Option<f32>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Color {
-    pub r: f32,
-    pub g: f32,
-    pub b: f32,
-    pub a: f32,
 }

@@ -1,6 +1,4 @@
 mod entity;
-mod quest;
-mod archived;
 mod format;
 
 use anyhow::{Context, Result};
@@ -12,9 +10,13 @@ use std::path::PathBuf;
 use image::ImageReader;
 use walkdir::WalkDir;
 use log::info;
-use crate::entity::{LootConfig, LootYaml, Tag, UnityReference};
+use crate::entity::common::UnityReference;
+use crate::entity::loot::{LootConfig, LootYaml};
+use crate::entity::tag::Tag;
 use crate::format::convert_with_quality;
-use crate::quest::GraphYaml;
+use crate::entity::game_assets::{Buff, BuffMonoBehaviour, BuffMonoBehaviourYaml, BuffPrefabYaml, GameAssetYaml, GameAssets};
+use crate::entity::prefab::PrefabUnityYaml;
+use crate::entity::quest::GraphYaml;
 
 #[derive(Debug, Deserialize)]
 struct ItemAssetsCollection {
@@ -151,6 +153,9 @@ impl AssetExtractor {
         }
 
         println!("Indexed {} GUIDs", self.guid_to_file.len());
+        let index_file = &self.target_path.join("guid.json");
+        let json_string = serde_json::to_string(&self.guid_to_file).unwrap();
+        fs::write(index_file, json_string)?;
         Ok(())
     }
 
@@ -262,8 +267,10 @@ impl AssetExtractor {
                     let webp_name = format!("{}.{}", file_name.to_string_lossy().trim_end_matches(".png"), "webp");
                     // println!("Extracting icon {}, sourch: {}", &file_name.to_string_lossy(), &icon_path.to_string_lossy());
                     let dest_path = images_dir.join(webp_name.clone());
-                    
-                    ;
+
+
+                    // 这里开关输出images
+                    // webp_name
                     // 图片的icon地址
                     match convert_with_quality(&icon_path.to_string_lossy(), &dest_path.to_string_lossy(), 75.0) {
                         Ok(_) => webp_name,
@@ -295,8 +302,18 @@ impl AssetExtractor {
                 let mono = e.into_mono_behaviour(&path).ok()?;
                 // 获取路径Path进行content
                 Some(mono.m_name.clone())
-
             }).collect();
+            // 处理prefab的问题
+
+            if let Some(file_name) =self.guid_to_file.get(&item.prefab.guid){
+                println!("prefab_name: {}, Id: {}", file_name, meta.id);
+                let prefab_path = PathBuf::from(file_name);
+                let prefab = PrefabUnityYaml::from_str(prefab_path, &icon_name, &tags)?;
+                let prefab_dir = self.target_path.join("prefabs");
+                fs::create_dir_all(&prefab_dir)?;
+                let file_prefab = prefab_dir.join(format!("{}.prefab", meta.id));
+                fs::write(file_prefab, serde_json::to_string(&prefab)?)?;
+            }
 
             output_items.push(OutputItem {
                 id: meta.id,
@@ -339,12 +356,68 @@ impl AssetExtractor {
             let path = PathBuf::from(path_str);
             let content = fs::read_to_string(path)?;
             let content = serde_yaml::from_str::<LootYaml>(&content)?;
-            println!("读取掉落池文件{:#?}", content.loog_config.m_name);
+            // println!("读取掉落池文件{:#?}", content.loog_config.m_name);
             loot_pools.insert(guid.clone(), content.loog_config);
         }
         let output_path = self.target_path.join("loot.json");
         let json_content = serde_json::to_string_pretty(&loot_pools)?;
         fs::write(output_path, json_content)?;
+
+        Ok(())
+    }
+
+    fn extract_game_assets(&self) -> Result<()> {
+        let game_asset_path = self.project_path.join("ExportedProject/Assets/Resources/GameplayDataSettings.asset");
+println!("game_asset_path: {:?}", game_asset_path);
+        let content = fs::read_to_string(game_asset_path)?;
+
+        let asset_yaml = serde_yaml::from_str::<GameAssetYaml>(&content)?;
+
+        print!("总buff数量: {}", asset_yaml.mono_behaviour.buffs.all_buffers.len());
+        let mut count = 0;
+        let mut game_assets= GameAssets::default();
+        // 处理all buffers
+        for buffer in asset_yaml.mono_behaviour.buffs.all_buffers.iter() {
+            // println!("buffer: {:?}", self.guid_to_file.get(&buffer.guid));
+            if let Some(file_path) = self.guid_to_file.get(&buffer.guid) { 
+                let buff_content = fs::read_to_string(file_path)?;
+
+                // 清理 Unity 特定标签
+                let cleaned = buff_content
+                    .lines()
+                    .filter(|line| !line.trim().starts_with("%"))  // 移除 YAML 指令
+                    .map(|line| {
+                        // 移除 Unity 类型标签如 "!u!114 &1234567890"
+                        if line.contains("!u!") {
+                            if let Some(pos) = line.find("!u!") {
+                                &line[..pos]
+                            } else {
+                                line
+                            }
+                        } else {
+                            line
+                        }
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n");
+
+                for doc_str in cleaned.split("---").filter(|s| !s.trim().is_empty()) {
+                    if let Ok(doc) = serde_yaml::from_str::<BuffMonoBehaviourYaml>(doc_str) {
+                        // println!("doc {:#?}", doc.mono_behaviour.id);
+                        count += 1;
+                        game_assets.buffs.push(Buff{
+                            guid: buffer.guid.to_string(),
+                            raw: doc.mono_behaviour,
+                        })
+                    }
+                }
+            }
+        }
+
+        let assets_out = serde_json::to_string(&game_assets)?;
+        let output_path = self.target_path.join("game_assets.json");
+        fs::write(output_path, assets_out)?;
+        println!("成功数量： {}", count);
 
         Ok(())
     }
@@ -363,6 +436,7 @@ impl AssetExtractor {
             "Items",
             "Tags",
             "Characters",
+            "Buffs",
         ];
 
         let lang_parent_dir = self.target_path.join("language");
@@ -405,6 +479,12 @@ impl AssetExtractor {
 
         // Build GUID index
         self.build_guid_index()?;
+
+        println!("xxxx");
+        self.extract_game_assets().map_err(|e| {
+            println!("extract_game_assets: {:?}", e);
+            e
+        })?;
 
         // Extract items
         self.extract_items()?;
